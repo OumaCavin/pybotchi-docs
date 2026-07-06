@@ -1,0 +1,68 @@
+[project]
+name = "pybotchi-state-routing-docs"
+version = "1.0.0"
+description = "Comprehensive documentation of PyBotchi framework's state management and routing capabilities"
+requires-python = ">=3.12"
+authors = [
+    {name = "Cavin Otieno", email = "cavin.otieno012@gmail.com"}
+]
+license = {text = "Apache-2.0"}
+readme = "README.md"
+keywords = ["pybotchi", "ai-agents", "state-management", "routing", "orchestration"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Artificial Intelligence",
+]
+
+dependencies = [
+    "pybotchi>=3.5.0",
+    "pydantic>=2.0.0",
+    "langchain-openai>=0.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "black>=24.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.8.0",
+]
+grpc = [
+    "pybotchi[grpc]",
+]
+mcp = [
+    "pybotchi[mcp]",
+]
+
+[build-system]
+requires = ["hatchling>=1.18.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+
+[tool.black]
+line-length = 88
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
