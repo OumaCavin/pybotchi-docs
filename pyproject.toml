@@ -1,29 +1,36 @@
 [project]
-name = "pybotchi-state-routing-docs"
+name = "pybotchi-agent"
 version = "1.0.0"
-description = "Comprehensive documentation of PyBotchi framework's state management and routing capabilities"
+description = "Intent-based AI agent orchestrator built on PyBotchi"
 requires-python = ">=3.12"
 authors = [
     {name = "Cavin Otieno", email = "cavin.otieno012@gmail.com"}
 ]
 license = {text = "Apache-2.0"}
 readme = "README.md"
-keywords = ["pybotchi", "ai-agents", "state-management", "routing", "orchestration"]
+keywords = ["pybotchi", "ai-agents", "orchestration", "intent-routing"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Artificial Intelligence",
 ]
 
 dependencies = [
-    "pybotchi>=3.5.0",
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "python-multipart>=0.0.6",
+    "pyjwt>=2.8.0",
+    "python-dotenv>=1.0.0",
     "pydantic>=2.0.0",
-    "langchain-openai>=0.1.0",
+    "langchain>=0.1.0",
+    "langchain-core>=0.1.0",
+    "langchain-openai>=0.0.5",
+    "pypdf>=4.0.0",
+    "pybotchi>=3.5.0",
 ]
 
 [project.optional-dependencies]
@@ -34,12 +41,6 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.8.0",
 ]
-grpc = [
-    "pybotchi[grpc]",
-]
-mcp = [
-    "pybotchi[mcp]",
-]
 
 [build-system]
 requires = ["hatchling>=1.18.0"]
@@ -49,7 +50,7 @@ build-backend = "hatchling.build"
 allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
-packages = ["src"]
+packages = ["app"]
 
 [tool.black]
 line-length = 88

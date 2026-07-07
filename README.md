@@ -1,219 +1,217 @@
-# PyBotchi State and Routing Documentation
+# PyBotchi Intent-Based Agent
 
-Comprehensive documentation of the PyBotchi framework's native capabilities for state management and intelligent routing, created by Cavin Otieno.
+An intent-based AI agent orchestrator built on PyBotchi with JWT-based authentication for secure session isolation and autonomous tool-calling capabilities.
 
-## Overview
+Author: Cavin Otieno
+Email: cavin.otieno012@gmail.com
 
-PyBotchi is a deterministic, intent-based AI agent orchestrator that enables developers to build scalable multi-agent systems. This documentation focuses specifically on the framework's state management and routing capabilities, providing detailed explanations and practical examples.
+---
 
-## Core Architecture
+## Project Overview
 
-The PyBotchi framework is built on three fundamental classes that work together to enable sophisticated agent orchestration:
+This project implements an Agentic Orchestration Pattern where the LLM autonomously identifies user intent and routes tasks to specialized actions. The system supports:
 
-- **Action**: The central agent class with a defined lifecycle for intent detection and execution logic
-- **Context**: The universal container for conversational state, metadata, and execution context
-- **LLM**: The singleton client for managing model connections
+- **PDF Processing**: Upload and extract text from PDF documents
+- **Math Solving**: Solve mathematical problems with step-by-step explanations
+- **General Chat**: Conversational interactions grounded in uploaded documents
 
-This minimal architecture ensures extreme speed and efficiency while maintaining maximum flexibility for customization.
+## Architecture
 
-## State Management
+The system is built on PyBotchi's core concepts:
 
-State management in PyBotchi is handled through the Context class, which serves as the central repository for all conversational and execution state. The Context class provides a robust mechanism for maintaining, accessing, and manipulating state throughout the agent lifecycle.
+- **Action**: The central agent with defined lifecycle
+- **Context**: Universal container for conversational state
+- **LLM**: Singleton client for model connections
 
-### Context Class Capabilities
+### Key Design Decisions
 
-The Context class acts as a universal container that manages prompts, which represent the conversation history. When an agent executes, its results are added to the context, creating a comprehensive record of the entire interaction flow. This design enables agents to maintain awareness of previous actions and their outcomes, facilitating complex multi-step reasoning chains.
+#### 1. Extended Context Pattern
 
-### Adding Responses to State
-
-The `add_response` method is the primary mechanism for updating state within PyBotchi. When an Action completes its execution, it can add results to the context using this method. The context maintains these responses in sequence, allowing subsequent agents to access and build upon previous results. This sequential nature of state accumulation is fundamental to PyBotchi's approach to multi-agent orchestration.
-
-```python
-from pybotchi import Action, ActionReturn, Context
-from pydantic import Field
-
-class MathProblem(Action):
-    """Solve math problems."""
-
-    answer: str = Field(description="The answer to the math problem")
-
-    async def pre(self, context):
-        await context.add_response(self, self.answer)
-        return ActionReturn.GO
-```
-
-### Accessing State Information
-
-State access in PyBotchi is straightforward through the Context object's properties. The `prompts` property provides direct access to the entire conversation history, enabling agents to examine previous interactions and results. The `llm` property grants access to the underlying language model, allowing agents to leverage the LLM for complex reasoning tasks or to generate responses based on accumulated state.
-
-### State Flow in Multi-Agent Systems
-
-In multi-agent systems, state flows through a hierarchical structure where parent agents coordinate child agents. Each child agent adds its results to the shared context, creating a cumulative state that represents the collective work of all participating agents. This design ensures that all agents in the hierarchy have access to the same foundational state while maintaining clear boundaries between different levels of the agent hierarchy.
-
-## Routing Capabilities
-
-Routing in PyBotchi is achieved through the `child_selection` lifecycle hook, which determines which child agents should execute based on the current context and state. This hook provides developers with fine-grained control over agent selection, enabling sophisticated routing logic that can range from simple conditional flows to complex AI-driven routing decisions.
-
-### Child Selection Hook
-
-The child_selection hook is invoked during the agent execution lifecycle to determine which child agents will participate in processing the current request. This hook receives the context as a parameter, providing access to all accumulated state and the original user input. The hook can return one of several values depending on the desired routing behavior.
-
-When the hook returns `ActionReturn.GO`, all child agents execute in sequence. When it returns `ActionReturn.STOP`, no child agents execute. For selective execution, the hook can return a list of specific child agent classes to execute, enabling dynamic routing based on runtime conditions.
-
-### Traditional Control Flow Routing
-
-The simplest form of routing uses traditional Python control flow constructs such as if-else statements. This approach is ideal for deterministic routing scenarios where the selection logic can be expressed as straightforward conditional logic. For example, an agent might route requests based on detected intent keywords, content type, or user preferences stored in the context.
+Instead of using metadata as a "junk drawer" for unstructured data, we extend the Context class with formal, typed properties:
 
 ```python
-from pybotchi import Action, ActionReturn
-from pydantic import Field
-
-class IntentRouter(Action):
-    """Route requests based on detected intent."""
-
-    class ProcessMath(MathProblem):
-        pass
-
-    class Translate(Translation):
-        pass
-
-    async def child_selection(self, context):
-        prompts = context.prompts
-        last_user_message = prompts[-1]["content"].lower()
-
-        if any(keyword in last_user_message for keyword in ["calculate", "solve", "math"]):
-            return [self.ProcessMath]
-        elif any(keyword in last_user_message for keyword in ["translate", "language", "filipino"]):
-            return [self.Translate]
-
-        return [self.ProcessMath, self.Translate]
+class MyContext(Context):
+    websocket: Optional[WebSocket] = None
+    files: List[ExtractedPDFData] = []
+    full_response: Optional[str] = None
 ```
 
-### Dynamic Agent Selection
+This provides:
+- Type safety for all context fields
+- IDE autocomplete support
+- Clear documentation of data structure
 
-Beyond traditional control flow, PyBotchi supports dynamic agent selection based on runtime conditions. This enables agents to adapt their routing behavior based on factors such as user history, system load, or availability of specialized capabilities. The dynamic nature of this routing approach makes it suitable for building responsive, context-aware agent systems.
+#### 2. Intent-Based Routing
 
-## Lifecycle Hooks for State and Routing
-
-PyBotchi provides a comprehensive set of lifecycle hooks that enable fine-grained control over agent behavior at every stage of execution. These hooks are designed to be overridable, allowing developers to customize any aspect of the agent lifecycle while maintaining the framework's core abstractions.
-
-### Pre-Execution Hook
-
-The pre hook executes before any child agents run, making it ideal for guardrails, validation, data gathering, and preprocessing tasks. This hook can modify the context state before child agents execute, enabling advanced preprocessing workflows such as retrieval-augmented generation (RAG) or knowledge graph lookups.
-
-### Child Selection Hook
-
-The child_selection hook determines which child agents execute, as described in the routing section above. This hook is the primary mechanism for implementing routing logic and can leverage any aspect of the current context to make routing decisions.
-
-### Post-Processing Hook
-
-The post hook executes after all child agents complete, providing an opportunity for result consolidation, data persistence, cleanup, and logging. This hook can access the complete state accumulated during child agent execution, enabling sophisticated post-processing workflows.
-
-### Error Handling Hook
-
-The on_error hook handles exceptions that occur during agent execution. This hook can implement retry mechanisms, custom error handling, logging, and alerts. For systems that require graceful degradation, the on_error hook can populate fallback values into the context state.
-
-### Fallback Hook
-
-The fallback hook executes when no child agent is selected by the child_selection hook. This situation occurs when the routing logic determines that none of the available child agents should handle the current request. The fallback hook can implement default behaviors, process text content results, or route to alternative handlers.
-
-### Context Control Hook
-
-The commit_context hook controls how the agent's context merges with the main execution context. This enables selective data propagation, isolated execution contexts, and custom synchronization rules. For complex multi-agent systems, this hook is essential for managing state boundaries between different agent hierarchies.
-
-## Nested Architectures
-
-PyBotchi supports nested agent architectures where agents can contain child agents, which can in turn contain their own child agents. This nesting capability enables the creation of sophisticated hierarchical agent systems that can handle complex, multi-level tasks.
-
-### Deep Nesting for Complex Workflows
-
-Deep nesting allows developers to decompose complex tasks into manageable hierarchical structures. At each level, the parent agent coordinates its child agents, accumulating their results into the shared context. This approach promotes separation of concerns while maintaining coherent state management across the entire system.
+The MainOrchestrator acts as an active router that evaluates incoming requests and dynamically dispatches them to appropriate child actions:
 
 ```python
-class ComplexAgent(Action):
-    """A complex agent with nested sub-agents."""
+async def child_selection(self, context: MyContext):
+    user_message = get_last_user_message(context)
 
-    class DataProcessing(Action):
-        """Process input data."""
+    if is_math_question(user_message):
+        return [self.MathSolver]
+    elif is_pdf_request(user_message):
+        return [self.PDFProcessor]
 
-        class ValidateData(Action):
-            pass
-
-        class TransformData(Action):
-            pass
-
-    class Analysis(Action):
-        """Analyze processed data."""
-
-        class GenerateInsights(Action):
-            pass
-
-        class CreateSummary(Action):
-            pass
+    return [self.StreamingChat]
 ```
 
-### State Management in Nested Systems
+#### 3. Automatic History Management
 
-In nested systems, state flows upward through the hierarchy as child agents complete their work. Each level of the hierarchy has access to the accumulated state from all subordinate levels, enabling sophisticated cross-cutting analysis and decision-making. The commit_context hook at each level provides control over what information propagates upward.
+User messages are automatically added to the conversation history by PyBotchi's framework. Actions should not manually call `context.add_message()` - the framework handles history injection.
 
-## Execution Patterns
+#### 4. Proper PrivateAttr Usage
 
-PyBotchi supports multiple execution patterns that determine how child agents run in relation to each other.
-
-### Sequential Execution
-
-By default, child agents execute sequentially, with each agent completing before the next begins. This pattern is suitable for workflows where the output of one agent feeds into the input of the next, ensuring deterministic execution order.
-
-### Concurrent Execution
-
-For parallel workloads, PyBotchi supports concurrent execution through the `__concurrent__` attribute. When enabled, child agents execute in parallel, maximizing throughput for independent tasks. This pattern is ideal for scenarios where multiple independent operations can proceed simultaneously.
+PrivateAttr is used for truly internal state that should not be serialized:
 
 ```python
-class ParallelAgent(Action):
-    """An agent that executes children concurrently."""
-
-    __concurrent__ = True
-
-    class Task1(Action):
-        pass
-
-    class Task2(Action):
-        pass
+class PDFProcessor(Action):
+    def __init__(self, file_stream: BytesIO = None, **data):
+        super().__init__(**data)
+        self._file_stream = file_stream  # Not serialized by Pydantic
 ```
 
-## Graph Visualization
+---
 
-PyBotchi includes built-in graph visualization capabilities that generate Mermaid diagrams representing the agent hierarchy. This visualization helps developers understand the structure of their agent systems and debug routing logic.
+## Project Structure
+
+```
+pybotchi-agent/
+├── app/
+│   ├── __init__.py           # FastAPI application with endpoints
+│   ├── agent_orchestrator.py # Intent routing and action definitions
+│   ├── context.py            # Extended MyContext class
+│   ├── processor.py          # PDF extraction logic
+│   └── schemas.py            # Pydantic request/response models
+├── docs/                     # Documentation assets
+├── .env                      # Environment configuration
+├── requirements.txt          # Python dependencies
+├── pyproject.toml           # Project metadata
+└── README.md
+```
+
+---
+
+## API Endpoints
+
+| Endpoint | Method | Description | Auth Required |
+|----------|--------|-------------|---------------|
+| `/create-session` | POST | Create new session and get JWT | No |
+| `/chat` | POST | REST chat interaction | Bearer Token |
+| `/upload-pdf` | POST | Upload and process PDF | Bearer Token |
+| `/ws/chat` | WS | Real-time streaming chat | Query Token |
+| `/session/{id}/files` | GET | List uploaded files | Bearer Token |
+| `/health` | GET | Health check | No |
+
+### Authentication Flow
+
+1. Call `POST /create-session` to receive a JWT token
+2. Include the token in subsequent requests:
+   - REST: `Authorization: Bearer <token>`
+   - WebSocket: `?token=<token>`
+3. The session maintains conversation history and uploaded documents
+
+---
+
+## Supported Intents
+
+### PDF Processing
+
+Triggered by keywords: `pdf`, `upload`, `file`, `document`, `extract`, `page`
+
+The system extracts text from uploaded PDFs and stores it in context for grounding responses.
+
+### Math Solving
+
+Triggered by keywords: `calculate`, `solve`, `math`, `equation`, arithmetic operators
+
+The system solves mathematical problems and provides step-by-step explanations.
+
+### General Chat
+
+Default handler for all other requests. Responses are grounded in any uploaded documents.
+
+---
+
+## Setup Instructions
+
+### 1. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Configure Environment
+
+Create a `.env` file with:
+
+```env
+AZURE_OPENAI_API_KEY=your_api_key
+AZURE_OPENAI_API_BASE=your_endpoint
+AZURE_OPENAI_DEPLOYMENT_NAME=your_deployment
+AZURE_OPENAI_API_VERSION=2024-01-01
+JWT_SECRET_KEY=your_secret_key
+```
+
+### 3. Run the Server
+
+```bash
+uvicorn app:app --host 0.0.0.0 --port 8000 --reload
+```
+
+---
+
+## Usage Examples
+
+### REST API
+
+```bash
+# Create session
+TOKEN=$(curl -X POST http://localhost:8000/create-session | jq -r '.token')
+
+# Chat
+curl -X POST http://localhost:8000/chat \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "What is 2 + 2?"}'
+
+# Upload PDF
+curl -X POST http://localhost:8000/upload-pdf \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@document.pdf"
+```
+
+### WebSocket
 
 ```python
-from pybotchi import graph
+import websockets
+import json
 
-async def visualize_graph():
-    agent_graph = await graph(MultiAgent)
-    print(agent_graph.flowchart())
+async def chat():
+    uri = "ws://localhost:8000/ws/chat?token=YOUR_TOKEN"
+    async with websockets.connect(uri) as ws:
+        await ws.send(json.dumps({"message": "Explain this document"}))
+        async for msg in ws:
+            data = json.loads(msg)
+            if data["type"] == "token":
+                print(data["content"], end="")
+            elif data["type"] == "done":
+                break
 ```
 
-## Getting Started
+---
 
-To start building with PyBotchi's state and routing capabilities, explore the examples directory in this repository. Each example demonstrates a specific aspect of state management or routing, from simple single-agent workflows to complex multi-agent systems.
+## Lifecycle Hooks
 
-## Documentation Structure
+The system leverages PyBotchi's lifecycle hooks:
 
-- **State Management**: Detailed guide to using the Context class for state management
-- **Routing**: In-depth exploration of child_selection and routing patterns
-- **Lifecycle Hooks**: Comprehensive reference for all lifecycle hooks
-- **Examples**: Practical code examples demonstrating state and routing in action
+- **pre**: Execute before child actions (used for PDF processing, math solving)
+- **child_selection**: Determine which actions to execute based on intent
+- **post**: Execute after child actions complete
 
-## Author
-
-Cavin Otieno - AI Agent Systems Developer
-
-## Resources
-
-- [PyBotchi Official Documentation](https://amadolid.github.io/pybotchi)
-- [PyBotchi GitHub Repository](https://github.com/amadolid/pybotchi)
-- [PyBotchi PyPI Package](https://pypi.org/project/pybotchi/)
+---
 
 ## License
 
-This documentation is provided under the Apache-2.0 license, matching the PyBotchi framework itself.
+Apache 2.0
