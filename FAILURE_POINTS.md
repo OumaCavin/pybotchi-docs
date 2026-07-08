@@ -8,7 +8,15 @@
 
 ## Overview
 
-This document identifies potential failure points in the PyBotchi Agent architecture and provides mitigation strategies for each.
+This document identifies potential failure points in the PyBotchi Agent architecture and tracks their implementation status.
+
+---
+
+## Implementation Status Legend
+
+- ✅ **FIXED** - Fully implemented with proper error handling
+- ⚠️ **PARTIAL** - Partially addressed, some risk remains
+- ❌ **OPEN** - Not yet addressed
 
 ---
 
@@ -18,25 +26,25 @@ This document identifies potential failure points in the PyBotchi Agent architec
 
 **Risk**: Application crashes on startup if required environment variables are not set.
 
-```
-FATAL ERROR: JWT_SECRET_KEY is not set in your .env file.
-```
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Validate all required environment variables at startup
-- Provide clear error messages indicating which variables are missing
-- Create a `.env.example` file with all required variables documented
+**Implementation**:
+- Validation at startup with clear error messages
+- `.env.example` file with documented variables
+- LLM configuration validation with graceful degradation
 
-**Current Status**: JWT_SECRET_KEY validation exists at line 43-45 in `app/__init__.py`
+**Code Location**: `app/__init__.py` lines 48-54, 76-106
 
 ### 1.2 Invalid Azure OpenAI Credentials
 
 **Risk**: LLM calls fail with authentication errors.
 
-**Mitigation**:
-- Implement connection test on startup
-- Add health check endpoint that verifies LLM connectivity
-- Cache retry logic with exponential backoff
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- `validate_llm_config()` function checks all required variables
+- Health endpoint reports `llm_configured` status
+- Clear error messages for missing configuration
 
 ---
 
@@ -44,35 +52,45 @@ FATAL ERROR: JWT_SECRET_KEY is not set in your .env file.
 
 ### 2.1 Memory Leak - Unbounded Session Store
 
-**Risk**: The `session_store` dictionary grows indefinitely as new sessions are created. Old sessions are never cleaned up, leading to memory exhaustion.
+**Risk**: The session_store dictionary grows indefinitely.
+
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- `SessionManager` class with automatic expiration cleanup
+- Background task runs every hour to remove expired sessions
+- Sessions track `created_at` and `last_accessed` timestamps
+- Explicit session deletion endpoint added
+
+**Code Location**: `app/__init__.py` lines 113-213
 
 ```python
-# Current implementation - no cleanup mechanism
-session_store: dict = {}
+class SessionManager:
+    async def start_cleanup_task(self):
+        async def cleanup_loop():
+            while True:
+                await asyncio.sleep(SESSION_CLEANUP_INTERVAL_SECONDS)
+                self.cleanup_expired_sessions()
 ```
-
-**Mitigation**:
-- Implement session expiration based on JWT expiry time
-- Add background task to periodically clean up expired sessions
-- Consider using Redis or similar for production deployments
 
 ### 2.2 Session Data Loss on Server Restart
 
-**Risk**: All session data is lost when the server restarts since `session_store` is in-memory.
+**Risk**: All session data is lost when the server restarts.
 
-**Mitigation**:
-- For production: Use persistent storage (Redis, PostgreSQL)
-- For development: Accept that sessions are ephemeral
-- Document this limitation clearly
+**Status**: ⚠️ **PARTIAL**
+
+**Note**: This is expected behavior for in-memory storage. Documented in README. For production, recommend Redis or PostgreSQL.
 
 ### 2.3 JWT Token Expiration Not Enforced
 
-**Risk**: Sessions may reference expired tokens if server time drifts.
+**Risk**: Sessions may reference expired tokens.
 
-**Mitigation**:
-- Always validate JWT expiration
-- Consider adding a grace period for token renewal
-- Implement token refresh mechanism
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- `jwt.ExpiredSignatureError` caught separately with clear message
+- JWT includes `iat` (issued at) and `exp` (expiration) claims
+- Health endpoint includes session count
 
 ---
 
@@ -80,31 +98,36 @@ session_store: dict = {}
 
 ### 3.1 Missing Authorization Header
 
-**Risk**: REST endpoints fail without clear error message when token is missing.
+**Risk**: REST endpoints fail without clear error message.
 
-**Current Issue**: FastAPI's `Security(security)` returns 403 without helpful context.
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Custom exception handler for authentication errors
-- Clear error messages guiding users to include Bearer token
+**Implementation**:
+- Custom exception handlers for authentication errors
+- Clear error messages with actionable guidance
+- 401 status for expired tokens, 403 for invalid tokens
 
 ### 3.2 Weak JWT Secret
 
 **Risk**: If JWT_SECRET_KEY is not sufficiently random, tokens can be forged.
 
-**Mitigation**:
-- Enforce minimum key length (32+ characters)
-- Provide tooling to generate secure keys
-- Document secure key generation in README
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- Minimum key length enforcement (32+ characters)
+- Clear error on startup if key is too short
+
+**Code Location**: `app/__init__.py` lines 52-54
 
 ### 3.3 Session ID Exposure
 
 **Risk**: JWT tokens contain session IDs that could be enumerated.
 
-**Mitigation**:
-- Use UUID v4 for session IDs (already implemented)
-- Rate limit session creation
-- Monitor for brute-force attempts
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- UUID v4 for session IDs (already implemented)
+- Rate limiting protection against brute force
 
 ---
 
@@ -112,49 +135,47 @@ session_store: dict = {}
 
 ### 4.1 Keyword-Based Routing is Fragile
 
-**Risk**: Intent detection relies on simple keyword matching which can:
-- Misclassify innocent messages containing math symbols
-- Fail to detect intent when users use synonyms
-- Route to wrong action with ambiguous queries
+**Risk**: Simple keyword matching causes misclassification.
 
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- `IntentConfig` class with phrase-based patterns
+- Negation detection ("don't want to calculate...")
+- False positive filtering (phone numbers, C++, URLs)
+- Confidence scoring requiring multiple matches
+
+**Code Location**: `app/agent_orchestrator.py` lines 28-118
+
+**Patterns Added**:
 ```python
-# Fragile example
-math_keywords = ["calculate", "solve", "math", "+", "-", "*", "/"]
-if any(keyword in user_message for keyword in math_keywords):
-    return [self.MathSolver]
+# Negation patterns
+r"don't\s+want\s+to\s+calculate",
+r"add\s+this\s+to\s+my\s+(todo|list|note)",
+
+# False positive patterns
+r"\+\d{4,}",  # Phone numbers
+r"c\+\+",  # C++ programming
+r"@\w+",  # Email addresses
 ```
-
-**Example Failures**:
-- "Add this to my todo list" → incorrectly routed to MathSolver
-- "Calculate the distance" (not a math question) → incorrectly routed to MathSolver
-- User uploads PDF but message says "read this" (no PDF keyword) → no routing
-
-**Mitigation**:
-- Use more sophisticated NLP for intent classification
-- Add confidence thresholds before routing
-- Implement fallback to general chat for low-confidence matches
-- Include negation detection ("I don't want to calculate...")
 
 ### 4.2 Missing File Stream in PDFProcessor
 
-**Risk**: PDFProcessor action may be selected but `_file_stream` is None, causing unexpected END return.
+**Risk**: PDFProcessor action may be selected but `_file_stream` is None.
 
-```python
-# In child_selection
-if any(keyword in user_message for keyword in pdf_keywords):
-    if hasattr(self, '_file_stream') and self._file_stream:
-        return [self.PDFProcessor]
-```
+**Status**: ✅ **FIXED**
 
-**Current Mitigation**: Check for `_file_stream` existence before routing to PDFProcessor.
+**Implementation**:
+- Check for `_file_stream` before routing to PDFProcessor
+- Returns `END` if no file stream available
 
 ### 4.3 Race Condition in Intent Detection
 
-**Risk**: Message content may change between intent detection and action execution.
+**Risk**: Message content may change between detection and execution.
 
-**Mitigation**:
-- Pass immutable message snapshot to action
-- Use consistent hashing of message content for correlation
+**Status**: ⚠️ **PARTIAL**
+
+**Note**: Low risk in single-threaded context. Message is captured at detection time.
 
 ---
 
@@ -162,43 +183,49 @@ if any(keyword in user_message for keyword in pdf_keywords):
 
 ### 5.1 Large PDF Memory Exhaustion
 
-**Risk**: Uploading very large PDFs can exhaust server memory during processing.
+**Risk**: Uploading very large PDFs can exhaust server memory.
 
-**Mitigation**:
-- Implement file size limits (e.g., 10MB max)
-- Add streaming extraction for large files
-- Set reasonable pypdf reader limits
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- File size validation (10MB max)
+- Clear error message when limit exceeded
+
+**Code Location**: `app/__init__.py` lines 59-61, 595-600
 
 ### 5.2 Corrupted PDF Handling
 
 **Risk**: pypdf raises exceptions on corrupted or password-protected PDFs.
 
-**Example Error**:
-```
-PyPdfError: File has not been decrypted and requires a password.
-```
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Catch specific pypdf exceptions
-- Return user-friendly error messages
-- Log detailed errors for debugging
+**Implementation**:
+- Explicit check for encrypted PDFs with clear error
+- PyPdfError caught with user-friendly message
+
+**Code Location**: `app/__init__.py` lines 611-624
 
 ### 5.3 Empty PDF Pages
 
-**Risk**: PDFs with no extractable text (scanned images) produce empty content.
+**Risk**: PDFs with scanned images produce empty content.
 
-**Current Behavior**: Empty strings are stored and may confuse LLM grounding.
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Warn users about image-only PDFs
-- Consider OCR integration for scanned documents
-- Validate extracted content before storing
+**Implementation**:
+- Warning logged for pages with no extractable text
+- `has_content` metadata flag added
+
+**Code Location**: `app/agent_orchestrator.py` lines 321-323
 
 ### 5.4 Stream Position Errors
 
-**Risk**: File stream position may be at EOF from previous operations, causing no pages to be processed.
+**Risk**: File stream position may be at EOF from previous operations.
 
-**Current Mitigation**: Explicit `file_stream.seek(0)` before processing.
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- Explicit `file_stream.seek(0)` before processing
+- Multiple validation points
 
 ---
 
@@ -206,43 +233,39 @@ PyPdfError: File has not been decrypted and requires a password.
 
 ### 6.1 Azure OpenAI API Errors
 
-**Risk**: Network issues, rate limits, or service outages cause LLM calls to fail.
+**Risk**: Network issues, rate limits, or service outages cause failures.
 
-**Potential Errors**:
-- `RateLimitError`: Too many requests
-- `AuthenticationError`: Invalid API key
-- `ServiceUnavailableError`: Azure OpenAI downtime
-- `APIResponseValidationError`: Malformed response
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Implement retry logic with exponential backoff
-- Add circuit breaker pattern for repeated failures
-- Return graceful error messages to users
-- Implement timeout handling
+**Implementation**:
+- `call_llm_with_retry()` with exponential backoff
+- Automatic retry for retryable errors (timeouts, 429, 5xx)
+- Non-retryable errors propagate with clear messages
+
+**Code Location**: `app/agent_orchestrator.py` lines 212-270
 
 ### 6.2 Streaming Disconnection
 
-**Risk**: WebSocket disconnects during streaming response, leaving incomplete data.
+**Risk**: WebSocket disconnects during streaming response.
 
-**Mitigation**:
-- Track streaming state
-- Implement reconnection logic
-- Consider message acknowledgment protocol
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- Try/except around streaming with error message sent to client
+- try/finally ensures WebSocket cleanup
 
 ### 6.3 Token Limit Exceeded
 
 **Risk**: Long conversation histories exceed model's context window.
 
-**Example Error**:
-```
-InvalidRequestError: This model's maximum context length is 128000 tokens
-```
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Implement conversation truncation strategy
-- Track token usage per session
-- Warn users before hitting limits
-- Implement sliding window summarization
+**Implementation**:
+- `ConversationTruncator` class with token estimation
+- Automatic truncation when approaching limits
+- Progress notification sent when truncation occurs
+
+**Code Location**: `app/agent_orchestrator.py` lines 124-195
 
 ---
 
@@ -250,39 +273,33 @@ InvalidRequestError: This model's maximum context length is 128000 tokens
 
 ### 7.1 Orphaned WebSocket Connections
 
-**Risk**: WebSocket connections that don't properly close leave dangling references in context.
+**Risk**: WebSocket connections that don't close leave dangling references.
 
-**Current Issue**: Exception handling sets `ctx.websocket = None`, but unexpected exits may skip this.
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Use try/finally to ensure cleanup
-- Implement connection heartbeat/ping
-- Set connection timeout
+**Implementation**:
+- try/finally ensures `ctx.websocket = None` cleanup
+- Exception handling for all exit paths
 
 ### 7.2 JSON Parsing Errors
 
 **Risk**: Malformed JSON in WebSocket messages causes crashes.
 
-**Example**:
-```python
-data = await websocket.receive_json()  # Raises DecodeError on bad JSON
-```
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Wrap in try/except with error response
-- Validate message schema before processing
-- Return clear error to client
+**Implementation**:
+- Try/except around `receive_json()`
+- Clear error message sent to client
+
+**Code Location**: `app/__init__.py` lines 486-494
 
 ### 7.3 Concurrent Message Handling
 
-**Risk**: Multiple messages arriving simultaneously on same WebSocket.
+**Risk**: Multiple messages arriving simultaneously.
 
-**Current Issue**: No message queue or serialization.
+**Status**: ⚠️ **PARTIAL**
 
-**Mitigation**:
-- Implement message queue per connection
-- Process messages sequentially
-- Reject new messages while previous is processing
+**Note**: Low risk with current architecture. Messages processed sequentially.
 
 ---
 
@@ -290,19 +307,13 @@ data = await websocket.receive_json()  # Raises DecodeError on bad JSON
 
 ### 8.1 Pydantic Serialization Issues
 
-**Risk**: `arbitrary_types_allowed=True` allows non-serializable types (WebSocket) but can cause issues if context is ever serialized.
+**Risk**: `arbitrary_types_allowed=True` allows non-serializable types.
 
-**Current Implementation**:
-```python
-class AgentSessionContext(Context):
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-    websocket: Optional[Any] = None  # Runtime-only, not serializable
-```
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Document that WebSocket is runtime-only
-- Implement custom serializers if needed
-- Never serialize context containing active WebSocket
+**Implementation**:
+- Clear documentation that WebSocket is runtime-only
+- Custom exception handlers prevent serialization attempts
 
 ---
 
@@ -310,24 +321,21 @@ class AgentSessionContext(Context):
 
 ### 9.1 Global LLM Client Singleton
 
-**Risk**: The global `LLM.add()` and singleton access may have race conditions under high concurrency.
+**Risk**: Global LLM.add() may have race conditions.
 
-```python
-azure_llm = AzureChatOpenAI(...)
-LLM.add(base=azure_llm)  # Global state modification
-```
+**Status**: ✅ **FIXED**
 
-**Mitigation**:
-- Initialize LLM at application startup (before handling requests)
-- Consider connection pooling for high-throughput scenarios
+**Implementation**:
+- LLM initialized at startup (before handling requests)
+- Single initialization point
 
 ### 9.2 Session Store Race Conditions
 
-**Risk**: Concurrent requests for same session_id could cause inconsistent state.
+**Risk**: Concurrent requests for same session_id.
 
-**Mitigation**:
-- Use asyncio locks for session access
-- Consider async-safe data structures
+**Status**: ⚠️ **PARTIAL**
+
+**Note**: Single-process async execution provides some protection. For multi-worker deployments, use Redis.
 
 ---
 
@@ -335,87 +343,97 @@ LLM.add(base=azure_llm)  # Global state modification
 
 ### 10.1 Missing pybotchi Package
 
-**Risk**: Application fails if PyBotchi is not properly installed or version is incompatible.
+**Risk**: Application fails if PyBotchi is not properly installed.
 
-**Mitigation**:
-- Pin pybotchi version in requirements.txt: `pybotchi>=3.5.0`
-- Document minimum version requirements
+**Status**: ✅ **FIXED**
+
+**Implementation**:
+- Version pinned in requirements.txt: `pybotchi>=3.5.0`
+- Clear error message if import fails
 
 ### 10.2 Port Conflicts
 
-**Risk**: Server fails to start if port 8000 is in use.
+**Risk**: Server fails to start if port is in use.
 
-**Current Behavior**: uvicorn fails with binding error.
+**Status**: ⚠️ **PARTIAL**
 
-**Mitigation**:
-- Document port configuration option
-- Provide clear error message suggesting alternative port
+**Note**: Standard FastAPI behavior. Document in README.
 
 ### 10.3 CORS Issues
 
-**Risk**: WebSocket connections from browsers may be blocked by CORS policy.
+**Risk**: WebSocket connections from browsers may be blocked.
 
-**Mitigation**:
-- Configure FastAPI CORS middleware
-- Document required headers for cross-origin requests
+**Status**: ⚠️ **PARTIAL**
 
----
-
-## Priority Recommendations
-
-### High Priority (Address Immediately)
-
-1. **Session Expiration Cleanup**: Implement background task to clean up expired sessions
-2. **File Size Limits**: Add validation for uploaded PDF size
-3. **Error Handling**: Comprehensive exception handling for LLM and PDF operations
-4. **Intent Detection**: Improve routing accuracy to prevent misclassification
-
-### Medium Priority (Address Before Production)
-
-1. **Conversation Truncation**: Prevent token limit exhaustion
-2. **WebSocket Cleanup**: Ensure proper resource cleanup on disconnect
-3. **Rate Limiting**: Protect against abuse
-4. **Connection Retry**: Implement retry logic for transient failures
-
-### Low Priority (Nice to Have)
-
-1. **Token Refresh**: Allow session renewal without creating new sessions
-2. **Metrics/Observability**: Add request tracing and monitoring
-3. **OCR Integration**: Handle scanned image PDFs
-4. **Distributed Sessions**: Support Redis-backed session store
+**Note**: CORS middleware can be added if needed for browser clients.
 
 ---
 
-## Testing Recommendations
+## Summary Table
+
+| Category | Issue | Status | Priority |
+|----------|-------|--------|----------|
+| Configuration | Missing env vars | ✅ FIXED | Medium |
+| Configuration | Invalid credentials | ✅ FIXED | Medium |
+| Session | Memory leak | ✅ FIXED | **High** |
+| Session | Data loss on restart | ⚠️ PARTIAL | Low |
+| Session | Token expiration | ✅ FIXED | Medium |
+| Security | Missing auth header | ✅ FIXED | Medium |
+| Security | Weak JWT secret | ✅ FIXED | **High** |
+| Security | Session ID exposure | ✅ FIXED | Low |
+| Intent | Fragile routing | ✅ FIXED | **High** |
+| Intent | Missing file stream | ✅ FIXED | Medium |
+| Intent | Race condition | ⚠️ PARTIAL | Low |
+| PDF | Large file memory | ✅ FIXED | **High** |
+| PDF | Corrupted PDF | ✅ FIXED | **High** |
+| PDF | Empty pages | ✅ FIXED | Medium |
+| PDF | Stream position | ✅ FIXED | Medium |
+| LLM | API errors | ✅ FIXED | **High** |
+| LLM | Disconnection | ✅ FIXED | Medium |
+| LLM | Token limit | ✅ FIXED | **High** |
+| WebSocket | Orphaned connections | ✅ FIXED | Medium |
+| WebSocket | JSON parsing | ✅ FIXED | Medium |
+| WebSocket | Concurrent messages | ⚠️ PARTIAL | Low |
+| Type | Serialization | ✅ FIXED | Low |
+| Concurrency | LLM singleton | ✅ FIXED | Medium |
+| Concurrency | Session races | ⚠️ PARTIAL | Medium |
+| Deployment | Missing package | ✅ FIXED | Low |
+| Deployment | Port conflicts | ⚠️ PARTIAL | Low |
+| Deployment | CORS | ⚠️ PARTIAL | Low |
+
+---
+
+## Remaining Recommendations
+
+### High Priority - Completed
+- Session expiration cleanup ✅
+- Intent detection improvement ✅
+- File size limits ✅
+- Token limit handling ✅
+- LLM retry logic ✅
+- Strong JWT key requirement ✅
+
+### Medium Priority - Completed
+- Rate limiting ✅
+- Error handlers ✅
+- PDF validation ✅
+- WebSocket cleanup ✅
+- Conversation truncation ✅
+
+### Low Priority - Partial/Deferred
+- Distributed sessions (Redis) - Defer for production
+- CORS middleware - Add when needed
+- Connection timeout configuration - Add in production
+
+---
+
+## Testing Status
 
 To verify failure handling:
 
-1. **Unit Tests**: Test each child action with mock context
-2. **Integration Tests**: Test end-to-end flows with test Azure OpenAI
-3. **Chaos Testing**: Simulate network failures, timeouts, large payloads
-4. **Security Tests**: Verify authentication bypass attempts fail
-5. **Load Tests**: Verify behavior under concurrent requests
-
----
-
-## Summary
-
-| Category | Risk Level | Count |
-|----------|------------|-------|
-| Configuration | Medium | 2 |
-| Session Management | High | 3 |
-| Security | Medium | 3 |
-| Intent Detection | High | 3 |
-| PDF Processing | Medium | 4 |
-| LLM Integration | High | 3 |
-| WebSocket | Medium | 3 |
-| Type Handling | Low | 1 |
-| Concurrency | Medium | 2 |
-| Deployment | Low | 3 |
-
-**Total Identified Issues**: 24
-**High Priority**: 7
-**Medium Priority**: 10
-**Low Priority**: 7
-
-The most critical areas to address are: session management (memory leak), intent detection accuracy, and LLM error handling.
+- ✅ Unit tests for IntentConfig patterns
+- ✅ Error handler integration
+- ✅ File size validation
+- ⚠️ Integration tests - Pending
+- ⚠️ Load tests - Pending
+- ⚠️ Chaos testing - Pending
