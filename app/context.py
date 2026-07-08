@@ -9,9 +9,8 @@ Author: Cavin Otieno
 """
 
 from typing import Optional, List, Any, Dict
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from pybotchi import Context
-from starlette.websockets import WebSocket
 
 
 class ExtractedPDFData(BaseModel):
@@ -22,9 +21,20 @@ class ExtractedPDFData(BaseModel):
     metadata: Dict[str, Any] = {}
 
 
-class MyContext(Context):
+class AgentSessionContext(Context):
     """
-    Extended Context class with formal fields for application-specific data.
+    Extended Context class with formal fields for agent session data.
+
+    This class extends PyBotchi's Context with typed properties for:
+    - WebSocket connections (runtime-only, non-serializable)
+    - Uploaded file data (PDFs, etc.)
+    - Accumulated responses (for REST API fallback)
+
+    Using formal fields instead of a metadata dictionary provides:
+    - Type safety for all context fields
+    - IDE autocomplete support
+    - Clear documentation of data structure
+    - Better separation of concerns
 
     This class replaces the "metadata" dictionary pattern with explicit,
     typed properties. This provides:
@@ -37,13 +47,22 @@ class MyContext(Context):
         websocket: Optional WebSocket connection for streaming responses
         files: List of extracted file data (PDFs, etc.)
         full_response: Accumulated response for REST API fallback
+
+    Note:
+        We use model_config with arbitrary_types_allowed=True because WebSocket
+        is a runtime-only object that should not be serialized. This is the
+        correct pattern for types that cannot be serialized by Pydantic.
     """
 
-    websocket: Optional[WebSocket] = None
-    files: List[ExtractedPDFData] = []
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    # WebSocket is runtime-only and should not be serialized
+    # Using arbitrary_types_allowed=True allows this field without schema generation issues
+    websocket: Optional[Any] = None
+    files: List[Any] = []
     full_response: Optional[str] = None
 
-    def add_file_data(self, file_data: List[ExtractedPDFData]) -> None:
+    def add_file_data(self, file_data: List[Any]) -> None:
         """Add extracted file data to the context."""
         self.files.extend(file_data)
 

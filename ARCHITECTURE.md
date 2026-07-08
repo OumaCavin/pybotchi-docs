@@ -65,17 +65,17 @@ def get_session(session_id: str) -> dict:
 
 ### Extended Context
 
-The `MyContext` class in `app/context.py` extends PyBotchi's Context with formal fields:
+The `AgentSessionContext` class in `app/context.py` extends PyBotchi's Context with formal fields:
 
 ```python
-class MyContext(Context):
-    """Extended Context class with formal fields for application-specific data."""
+class AgentSessionContext(Context):
+    """Extended Context class with formal fields for agent session data."""
 
-    websocket: Optional[WebSocket] = None
-    files: List[ExtractedPDFData] = []
+    websocket: Optional[Any] = None
+    files: List[Any] = []
     full_response: Optional[str] = None
 
-    def add_file_data(self, file_data: List[ExtractedPDFData]) -> None:
+    def add_file_data(self, file_data: List[Any]) -> None:
         self.files.extend(file_data)
 
     def get_files_context(self) -> str:
@@ -199,15 +199,15 @@ class PDFProcessor(Action):
 
 **Status**: **COMPLIANT**
 
-The `MyContext` class provides typed fields instead of metadata:
+The `AgentSessionContext` class provides typed fields instead of metadata:
 
 ```python
-class MyContext(Context):
+class AgentSessionContext(Context):
     # Typed fields instead of metadata["websocket"]
-    websocket: Optional[WebSocket] = None
+    websocket: Optional[Any] = None
 
     # Typed fields instead of metadata["files"]
-    files: List[ExtractedPDFData] = []
+    files: List[Any] = []
 
     # Typed fields instead of metadata["full_response"]
     full_response: Optional[str] = None

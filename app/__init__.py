@@ -19,7 +19,7 @@ from langchain_openai import AzureChatOpenAI
 
 from .agent_orchestrator import MainOrchestrator
 from .schemas import ChatRequest, ChatResponse, SessionResponse, PDFUploadResponse
-from .context import MyContext
+from .context import AgentSessionContext
 
 load_dotenv()
 
@@ -62,11 +62,11 @@ def get_session(session_id: str) -> dict:
         session_id: Unique session identifier
 
     Returns:
-        Session dictionary containing the MyContext object
+        Session dictionary containing the AgentSessionContext object
     """
     if session_id not in session_store:
         session_store[session_id] = {
-            "ctx": MyContext(
+            "ctx": AgentSessionContext(
                 prompts=[{"role": "system", "content": "You are a helpful and intelligent document assistant."}]
             )
         }

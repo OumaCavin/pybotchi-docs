@@ -16,7 +16,7 @@ from pydantic import Field
 import asyncio
 import re
 
-from .context import MyContext, ExtractedPDFData
+from .context import AgentSessionContext, ExtractedPDFData
 from .processor import process_pdf_file, get_total_pages
 
 
@@ -40,7 +40,7 @@ class MainOrchestrator(Action):
         or extract information from a PDF file.
         """
 
-        async def pre(self, context: MyContext) -> ActionReturn:
+        async def pre(self, context: AgentSessionContext) -> ActionReturn:
             """
             Process the uploaded PDF file and add extracted data to context.
 
@@ -105,7 +105,7 @@ class MainOrchestrator(Action):
         geometry, calculus, statistics, or any quantitative reasoning tasks.
         """
 
-        async def pre(self, context: MyContext) -> ActionReturn:
+        async def pre(self, context: AgentSessionContext) -> ActionReturn:
             """
             Solve mathematical problems based on the user's query.
 
@@ -160,7 +160,7 @@ Document Context (if relevant):
         This is the default handler for most user interactions.
         """
 
-        async def pre(self, context: MyContext) -> ActionReturn:
+        async def pre(self, context: AgentSessionContext) -> ActionReturn:
             """
             Handle general conversational requests.
 
@@ -208,7 +208,7 @@ are uploaded, respond based on general knowledge."""
             return ActionReturn.GO
 
 
-    async def child_selection(self, context: MyContext) -> ActionReturn | List[type[Action]]:
+    async def child_selection(self, context: AgentSessionContext) -> ActionReturn | List[type[Action]]:
         """
         Route the request to the appropriate action based on intent detection.
 
