@@ -20,11 +20,9 @@ from fastapi import FastAPI, WebSocket, UploadFile, File, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
-from starlette.middleware.base import BaseHTTPMiddleware
 from pybotchi import LLM
-from pybotchi.exceptions import ContextLimitExceededError
 from langchain_openai import AzureChatOpenAI
-from pypdf import PdfReader, PyPdfError
+from pypdf import PdfReader
 
 from .agent_orchestrator import MainOrchestrator
 from .schemas import ChatRequest, ChatResponse, SessionResponse, PDFUploadResponse
@@ -317,6 +315,11 @@ class PDFProcessingError(Exception):
 
 class IntentDetectionError(Exception):
     """Custom exception for intent detection failures."""
+    pass
+
+
+class ContextLimitExceededError(Exception):
+    """Custom exception for context limit exceeded errors."""
     pass
 
 
