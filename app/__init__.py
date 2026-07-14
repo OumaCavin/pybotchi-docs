@@ -12,8 +12,7 @@ import asyncio
 import time
 from datetime import datetime, timedelta
 from io import BytesIO
-from typing import Optional, Dict, Callable
-from functools import wraps
+from typing import Optional, Dict
 from collections import defaultdict
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, UploadFile, File, Depends, HTTPException, Security, Request
@@ -24,7 +23,7 @@ from pybotchi import LLM
 from langchain_openai import AzureChatOpenAI
 from pypdf import PdfReader
 
-from .agent_orchestrator import MainOrchestrator
+from .agent_orchestrator import MainOrchestrator, PDFProcessor
 from .schemas import ChatRequest, ChatResponse, SessionResponse, PDFUploadResponse
 from .context import AgentSessionContext
 
@@ -42,12 +41,10 @@ app = FastAPI(
 # CONFIGURATION & VALIDATION
 # =============================================================================
 
-# Security configuration
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 if not SECRET_KEY:
     raise ValueError("FATAL ERROR: JWT_SECRET_KEY is not set in your .env file.")
 
-# Enforce minimum key length for security
 if len(SECRET_KEY) < 32:
     raise ValueError("FATAL ERROR: JWT_SECRET_KEY must be at least 32 characters for security.")
 
@@ -60,7 +57,7 @@ MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 
 # Session configuration
 SESSION_EXPIRY_HOURS = 24
-SESSION_CLEANUP_INTERVAL_SECONDS = 3600  # Run cleanup every hour
+SESSION_CLEANUP_INTERVAL_SECONDS = 3600
 
 # Rate limiting configuration
 RATE_LIMIT_WINDOW_SECONDS = 60
@@ -88,7 +85,6 @@ def validate_llm_config() -> bool:
     return all(config.get(key) for key in required)
 
 
-# Initialize LLM if configuration is valid
 llm_initialized = False
 if validate_llm_config():
     config = get_llm_config()
@@ -109,12 +105,7 @@ else:
 # =============================================================================
 
 class SessionManager:
-    """
-    Manages sessions with automatic expiration cleanup.
-
-    This addresses the memory leak issue where session_store grew indefinitely.
-    Sessions are automatically cleaned up when they expire.
-    """
+    """Manages sessions with automatic expiration cleanup."""
 
     def __init__(self, expiry_hours: int = 24):
         self._store: Dict[str, dict] = {}
@@ -122,15 +113,7 @@ class SessionManager:
         self._cleanup_task: Optional[asyncio.Task] = None
 
     def get_session(self, session_id: str) -> dict:
-        """
-        Retrieve or create a session for the given session ID.
-
-        Args:
-            session_id: Unique session identifier
-
-        Returns:
-            Session dictionary containing the AgentSessionContext object
-        """
+        """Retrieve or create a session for the given session ID."""
         if session_id not in self._store:
             self._store[session_id] = {
                 "ctx": AgentSessionContext(
@@ -141,33 +124,19 @@ class SessionManager:
                 "token_count": 0
             }
         else:
-            # Update last accessed time
             self._store[session_id]["last_accessed"] = datetime.utcnow()
 
         return self._store[session_id]
 
     def delete_session(self, session_id: str) -> bool:
-        """
-        Delete a session explicitly.
-
-        Args:
-            session_id: Session ID to delete
-
-        Returns:
-            True if session was deleted, False if not found
-        """
+        """Delete a session explicitly."""
         if session_id in self._store:
             del self._store[session_id]
             return True
         return False
 
     def cleanup_expired_sessions(self) -> int:
-        """
-        Remove all expired sessions.
-
-        Returns:
-            Number of sessions cleaned up
-        """
+        """Remove all expired sessions."""
         expiry_threshold = datetime.utcnow() - timedelta(hours=self._expiry_hours)
         expired_ids = [
             session_id
@@ -207,7 +176,6 @@ class SessionManager:
                 pass
 
 
-# Global session manager instance
 session_manager = SessionManager(expiry_hours=SESSION_EXPIRY_HOURS)
 
 
@@ -216,11 +184,7 @@ session_manager = SessionManager(expiry_hours=SESSION_EXPIRY_HOURS)
 # =============================================================================
 
 class RateLimiter:
-    """
-    Simple in-memory rate limiter using sliding window.
-
-    This protects against abuse and brute-force attempts.
-    """
+    """Simple in-memory rate limiter using sliding window."""
 
     def __init__(self, window_seconds: int = 60, max_requests: int = 30):
         self._window = window_seconds
@@ -236,15 +200,7 @@ class RateLimiter:
         ]
 
     def is_allowed(self, key: str) -> tuple[bool, int]:
-        """
-        Check if a request is allowed for the given key.
-
-        Args:
-            key: Identifier (e.g., IP address, session ID)
-
-        Returns:
-            Tuple of (is_allowed, remaining_requests)
-        """
+        """Check if a request is allowed for the given key."""
         self._cleanup_old_requests(key)
         current_count = len(self._requests[key])
 
@@ -264,7 +220,6 @@ class RateLimiter:
         return max(0, int(cutoff - time.time()))
 
 
-# Global rate limiter
 rate_limiter = RateLimiter(
     window_seconds=RATE_LIMIT_WINDOW_SECONDS,
     max_requests=RATE_LIMIT_MAX_REQUESTS
@@ -272,18 +227,7 @@ rate_limiter = RateLimiter(
 
 
 def rate_limit_dependency(request: Request) -> str:
-    """
-    FastAPI dependency for rate limiting.
-
-    Args:
-        request: FastAPI request object
-
-    Returns:
-        Client IP address
-
-    Raises:
-        HTTPException: If rate limit exceeded
-    """
+    """FastAPI dependency for rate limiting."""
     client_ip = request.client.host if request.client else "unknown"
 
     allowed, remaining = rate_limiter.is_allowed(client_ip)
@@ -310,11 +254,6 @@ class LLMError(Exception):
 
 class PDFProcessingError(Exception):
     """Custom exception for PDF processing errors."""
-    pass
-
-
-class IntentDetectionError(Exception):
-    """Custom exception for intent detection failures."""
     pass
 
 
@@ -365,7 +304,6 @@ async def context_limit_handler(request: Request, exc: ContextLimitExceededError
 @app.exception_handler(Exception)
 async def general_error_handler(request: Request, exc: Exception):
     """Handle unexpected errors without exposing internal details."""
-    # Log the actual error for debugging
     print(f"Unexpected error: {type(exc).__name__}: {str(exc)}")
 
     return JSONResponse(
@@ -385,18 +323,7 @@ async def general_error_handler(request: Request, exc: Exception):
 def get_session_id_from_token(
     credentials: HTTPAuthorizationCredentials = Security(security)
 ) -> str:
-    """
-    Extract session ID from JWT token.
-
-    Args:
-        credentials: HTTP Bearer token credentials
-
-    Returns:
-        Session ID extracted from token
-
-    Raises:
-        HTTPException: If token is invalid
-    """
+    """Extract session ID from JWT token."""
     try:
         payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
         session_id = payload.get("sub")
@@ -433,14 +360,7 @@ async def shutdown_event():
 
 @app.post("/create-session", response_model=SessionResponse)
 async def create_session():
-    """
-    Create a new session and return a JWT token.
-
-    The token should be included in subsequent requests for authentication.
-
-    Returns:
-        JWT token for session authentication
-    """
+    """Create a new session and return a JWT token."""
     session_id = str(uuid.uuid4())
     session_manager.get_session(session_id)
 
@@ -459,13 +379,7 @@ async def create_session():
 
 @app.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket, token: str):
-    """
-    WebSocket endpoint for real-time streaming chat.
-
-    The user's message is automatically added to the conversation history
-    by the PyBotchi framework. Progress events are sent through the
-    WebSocket for long-running operations.
-    """
+    """WebSocket endpoint for real-time streaming chat."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.ExpiredSignatureError:
@@ -489,7 +403,6 @@ async def websocket_chat(websocket: WebSocket, token: str):
             try:
                 data = await websocket.receive_json()
             except Exception:
-                # Handle malformed JSON
                 await websocket.send_json({
                     "type": "error",
                     "message": "Invalid JSON format. Expected: {\"message\": \"...\"}"
@@ -522,11 +435,10 @@ async def websocket_chat(websocket: WebSocket, token: str):
                 })
 
     except WebSocketDisconnect:
-        pass  # Normal disconnection
+        pass
     except Exception as e:
         print(f"WebSocket error for session {session_id}: {e}")
     finally:
-        # Ensure WebSocket cleanup with try/finally
         ctx.websocket = None
 
 
@@ -536,17 +448,7 @@ async def chat_rest(
     session_id: str = Depends(get_session_id_from_token),
     client_ip: str = Depends(rate_limit_dependency)
 ):
-    """
-    REST endpoint for chat interaction.
-
-    Args:
-        request: Chat request containing the user's message
-        session_id: Session identifier from JWT token
-        client_ip: Client IP for rate limiting
-
-    Returns:
-        Chat response with the generated message
-    """
+    """REST endpoint for chat interaction."""
     if not llm_initialized:
         raise HTTPException(
             status_code=503,
@@ -561,6 +463,7 @@ async def chat_rest(
 
     try:
         # Process the request - PyBotchi handles history management
+        # Response is automatically appended to ctx.prompts by child actions
         await ctx.start(MainOrchestrator)
     except ContextLimitExceededError:
         raise HTTPException(
@@ -568,6 +471,7 @@ async def chat_rest(
             detail="Context limit exceeded. Please start a new session."
         )
 
+    # Response is now in both full_response and ctx.prompts (unified state)
     return ChatResponse(
         content=ctx.full_response or "No response generated."
     )
@@ -579,17 +483,10 @@ async def upload_pdf(
     session_id: str = Depends(get_session_id_from_token)
 ):
     """
-    Upload and process a PDF file.
+    Upload and process a PDF file using standalone PDFProcessor.
 
     The extracted text is stored in the session context and used
     to ground subsequent chat responses.
-
-    Args:
-        file: PDF file upload (max 10MB)
-        session_id: Session identifier from JWT token
-
-    Returns:
-        Status message with page count
     """
     # Read content to check size
     content = await file.read()
@@ -614,13 +511,12 @@ async def upload_pdf(
     # Validate PDF is readable
     try:
         reader = PdfReader(file_stream)
-        # Check if PDF is encrypted
         if reader.is_encrypted:
             raise HTTPException(
                 status_code=422,
                 detail="Password-protected PDFs are not supported."
             )
-    except PyPdfError as e:
+    except Exception as e:
         raise HTTPException(
             status_code=422,
             detail=f"Invalid or corrupted PDF file: {str(e)}"
@@ -632,10 +528,8 @@ async def upload_pdf(
     # Reset stream position
     file_stream.seek(0)
 
-    # Process with the orchestrator
-    await ctx.start(MainOrchestrator, file_stream=file_stream)
-
-    page_count = len(ctx.files)
+    # Process PDF using standalone processor (idempotent)
+    page_count = await PDFProcessor.process_pdf(file_stream, ctx)
 
     return PDFUploadResponse(
         status="success",
@@ -646,12 +540,7 @@ async def upload_pdf(
 
 @app.get("/health")
 async def health_check():
-    """
-    Health check endpoint.
-
-    Returns:
-        Status message with service health details
-    """
+    """Health check endpoint."""
     return {
         "status": "healthy",
         "llm_configured": llm_initialized,
@@ -665,17 +554,7 @@ async def delete_session(
     session_id: str,
     token: str = Depends(get_session_id_from_token)
 ):
-    """
-    Delete a session explicitly.
-
-    Args:
-        session_id: Session ID to delete
-        token: JWT token for authentication
-
-    Returns:
-        Success message
-    """
-    # Verify the token belongs to this session
+    """Delete a session explicitly."""
     if session_id != token:
         raise HTTPException(status_code=403, detail="Session mismatch")
 
@@ -692,16 +571,7 @@ async def list_session_files(
     session_id: str,
     token: str = Depends(get_session_id_from_token)
 ):
-    """
-    List files uploaded in the current session.
-
-    Args:
-        session_id: Session identifier
-        token: JWT token for authentication
-
-    Returns:
-        List of uploaded files with metadata
-    """
+    """List files uploaded in the current session."""
     if session_id != token:
         raise HTTPException(status_code=403, detail="Session mismatch")
 
