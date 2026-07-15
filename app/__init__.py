@@ -10,7 +10,7 @@ import uuid
 import jwt
 import asyncio
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import Optional, Dict
 from collections import defaultdict
@@ -119,12 +119,12 @@ class SessionManager:
                 "ctx": AgentSessionContext(
                     prompts=[{"role": "system", "content": "You are a helpful and intelligent document assistant."}]
                 ),
-                "created_at": datetime.utcnow(),
-                "last_accessed": datetime.utcnow(),
+                "created_at": datetime.now(timezone.utc),
+                "last_accessed": datetime.now(timezone.utc),
                 "token_count": 0
             }
         else:
-            self._store[session_id]["last_accessed"] = datetime.utcnow()
+            self._store[session_id]["last_accessed"] = datetime.now(timezone.utc)
 
         return self._store[session_id]
 
@@ -137,7 +137,7 @@ class SessionManager:
 
     def cleanup_expired_sessions(self) -> int:
         """Remove all expired sessions."""
-        expiry_threshold = datetime.utcnow() - timedelta(hours=self._expiry_hours)
+        expiry_threshold = datetime.now(timezone.utc) - timedelta(hours=self._expiry_hours)
         expired_ids = [
             session_id
             for session_id, data in self._store.items()
@@ -367,8 +367,8 @@ async def create_session():
     token = jwt.encode(
         {
             "sub": session_id,
-            "iat": datetime.utcnow(),
-            "exp": datetime.utcnow() + timedelta(hours=SESSION_EXPIRY_HOURS)
+            "iat": datetime.now(timezone.utc),
+            "exp": datetime.now(timezone.utc) + timedelta(hours=SESSION_EXPIRY_HOURS)
         },
         SECRET_KEY,
         algorithm=ALGORITHM

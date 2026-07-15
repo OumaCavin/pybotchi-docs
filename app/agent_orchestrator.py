@@ -363,17 +363,22 @@ class MainOrchestrator(Action):
         Returns:
             The Action class to execute based on detected intent
         """
-        # Use LLM for semantic intent classification
-        intent = await SemanticRouter.classify_intent(
-            context.llm,
-            context.prompts
-        )
+        try:
+            # Use LLM for semantic intent classification
+            intent = await SemanticRouter.classify_intent(
+                context.llm,
+                context.prompts
+            )
 
-        if intent == "math":
-            return [MathSolver]
+            if intent == "math":
+                return [MathSolver]
 
-        # Default to general chat
-        return [StreamingChat]
+            # Default to general chat
+            return [StreamingChat]
+        except Exception as e:
+            # Log error and default to chat on routing failure
+            print(f"Routing error: {e}, defaulting to StreamingChat")
+            return [StreamingChat]
 
     async def post(self, context: AgentSessionContext) -> ActionReturn:
         """
@@ -390,15 +395,22 @@ class MainOrchestrator(Action):
         Returns:
             ActionReturn.END to stop execution
         """
-        # Ensure response is in full_response buffer (unified state)
-        if context.full_response is None:
-            # Check if any child action stored a response
-            for msg in reversed(context.prompts):
-                if msg.get("role") == "assistant":
-                    context.full_response = msg.get("content", "")
-                    break
+        try:
+            # Ensure response is in full_response buffer (unified state)
+            if context.full_response is None:
+                # Check if any child action stored a response
+                for msg in reversed(context.prompts):
+                    if msg.get("role") == "assistant":
+                        context.full_response = msg.get("content", "")
+                        break
 
-        return ActionReturn.END
+            return ActionReturn.END
+        except Exception as e:
+            # On error, set a fallback response
+            print(f"Post-execution error: {e}")
+            if context.full_response is None:
+                context.full_response = "An error occurred during processing."
+            return ActionReturn.END
 
 
 # =============================================================================
@@ -433,46 +445,74 @@ class PDFProcessor:
             Number of pages processed
         """
         from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
 
-        # Reset stream position
-        file_stream.seek(0)
+        try:
+            # Reset stream position
+            file_stream.seek(0)
 
-        reader = PdfReader(file_stream)
-        total_pages = len(reader.pages)
-        extracted_data = []
+            reader = PdfReader(file_stream)
 
-        # Process each page with progress tracking
-        for i, page in enumerate(reader.pages):
-            text = page.extract_text() or ""
-            clean_text = text.replace("\n", " ").replace("  ", " ").strip()
+            # Check if PDF is encrypted
+            if reader.is_encrypted:
+                try:
+                    reader.decrypt("")
+                except Exception:
+                    raise ValueError("PDF is password-protected. Please provide an unprotected PDF.")
 
-            page_data = ExtractedPDFData(
-                page=i + 1,
-                text=clean_text,
-                source="in-memory-stream",
-                metadata={
-                    "source": "in-memory-stream",
-                    "has_content": bool(clean_text.strip()),
-                    "processed_at": str(context.prompts[0]) if context.prompts else None
-                }
-            )
-            extracted_data.append(page_data)
+            total_pages = len(reader.pages)
+            extracted_data = []
 
-            # Send progress
-            progress = (i + 1) / total_pages
-            await context.send_progress(
-                "pdf_extraction",
-                progress,
-                f"Extracting page {i + 1} of {total_pages}"
-            )
+            # Process each page with progress tracking
+            for i, page in enumerate(reader.pages):
+                try:
+                    text = page.extract_text() or ""
+                    clean_text = text.replace("\n", " ").replace("  ", " ").strip()
+                except Exception as e:
+                    print(f"Warning: Failed to extract text from page {i+1}: {e}")
+                    clean_text = ""
 
-        # Add to context (idempotent - extends list)
-        context.add_file_data(extracted_data)
+                page_data = ExtractedPDFData(
+                    page=i + 1,
+                    text=clean_text,
+                    source="in-memory-stream",
+                    metadata={
+                        "source": "in-memory-stream",
+                        "has_content": bool(clean_text.strip()),
+                        "processed_at": str(context.prompts[0]) if context.prompts else None
+                    }
+                )
+                extracted_data.append(page_data)
 
-        # Final progress update
-        await context.send_progress("pdf_extraction", 1.0, "PDF processing complete")
+                # Send progress
+                progress = (i + 1) / total_pages
+                try:
+                    await context.send_progress(
+                        "pdf_extraction",
+                        progress,
+                        f"Extracting page {i + 1} of {total_pages}"
+                    )
+                except Exception as e:
+                    # Non-critical: WebSocket might not be connected
+                    print(f"Warning: Could not send progress: {e}")
 
-        return len(extracted_data)
+            # Add to context (idempotent - extends list)
+            context.add_file_data(extracted_data)
+
+            # Final progress update
+            try:
+                await context.send_progress("pdf_extraction", 1.0, "PDF processing complete")
+            except Exception:
+                pass  # Non-critical
+
+            return len(extracted_data)
+
+        except ValueError:
+            raise  # Re-raise validation errors
+        except PdfReadError as e:
+            raise ValueError(f"Invalid or corrupted PDF: {str(e)}")
+        except Exception as e:
+            raise RuntimeError(f"PDF processing failed: {str(e)}")
 
 
 # =============================================================================
