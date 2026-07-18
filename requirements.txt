@@ -17,6 +17,8 @@ langchain-community>=0.0.10
 
 # Data Processing
 pypdf>=4.0.0
+python-docx>=1.1.0
+openpyxl>=3.1.0
 
 # Orchestration
 pybotchi>=3.5.0

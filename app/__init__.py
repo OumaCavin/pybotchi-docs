@@ -12,12 +12,12 @@ import asyncio
 import time
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 from collections import defaultdict
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, UploadFile, File, Depends, HTTPException, Security, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 from pybotchi import LLM
 from langchain_openai import AzureChatOpenAI
@@ -26,6 +26,11 @@ from pypdf import PdfReader
 from .agent_orchestrator import MainOrchestrator, PDFProcessor
 from .schemas import ChatRequest, ChatResponse, SessionResponse, PDFUploadResponse
 from .context import AgentSessionContext
+from .analytics import usage_analytics
+from .export import ConversationExporter
+from .file_processor import FileProcessor
+from .search import conversation_search
+from .cache import response_cache
 
 load_dotenv()
 
@@ -594,3 +599,230 @@ async def list_session_files(
             })
 
     return {"files": files_info, "total": len(files_info)}
+
+
+# =============================================================================
+# ANALYTICS ENDPOINTS
+# =============================================================================
+
+@app.get("/analytics/global")
+async def get_global_analytics():
+    """Get global usage analytics."""
+    return usage_analytics.get_global_stats()
+
+
+@app.get("/analytics/session/{session_id}")
+async def get_session_analytics(session_id: str):
+    """Get analytics for a specific session."""
+    stats = usage_analytics.get_session_stats(session_id)
+    if stats is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return stats
+
+
+@app.get("/analytics/metrics")
+async def get_recent_metrics(limit: int = 100):
+    """Get recent usage metrics."""
+    return {"metrics": usage_analytics.get_recent_metrics(limit)}
+
+
+# =============================================================================
+# CONVERSATION EXPORT ENDPOINTS
+# =============================================================================
+
+@app.get("/session/{session_id}/export")
+async def export_conversation(
+    session_id: str,
+    format: str = "markdown",
+    token: str = Depends(get_session_id_from_token)
+):
+    """Export conversation history in various formats."""
+    if session_id != token:
+        raise HTTPException(status_code=403, detail="Session mismatch")
+
+    session = session_manager.get_session(session_id)
+    ctx = session["ctx"]
+
+    try:
+        export_content = ConversationExporter.export(
+            messages=ctx.prompts,
+            session_id=session_id,
+            format=format
+        )
+
+        # Determine content type
+        content_types = {
+            "markdown": "text/markdown",
+            "md": "text/markdown",
+            "json": "application/json",
+            "text": "text/plain",
+            "txt": "text/plain",
+            "html": "text/html",
+            "htm": "text/html"
+        }
+        content_type = content_types.get(format.lower(), "text/plain")
+
+        return Response(
+            content=export_content,
+            media_type=content_type,
+            headers={
+                "Content-Disposition": f"attachment; filename=conversation_{session_id[:8]}.{format}"
+            }
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# =============================================================================
+# FILE UPLOAD ENDPOINTS (Multi-format)
+# =============================================================================
+
+@app.post("/upload-file", response_model=PDFUploadResponse)
+async def upload_file(
+    file: UploadFile = File(...),
+    session_id: str = Depends(get_session_id_from_token)
+):
+    """
+    Upload and process any supported file format.
+
+    Supported formats:
+    - PDF (.pdf)
+    - Word (.docx)
+    - Excel (.xlsx, .xls)
+    - CSV (.csv)
+    - Text (.txt, .md, .json)
+    """
+    # Read content to check size
+    content = await file.read()
+    file_size = len(content)
+
+    # Check file size limit
+    if file_size > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large. Maximum size is {MAX_FILE_SIZE_MB}MB."
+        )
+
+    # Check if file type is supported
+    if not FileProcessor.is_supported(file.filename):
+        supported = ", ".join(FileProcessor.SUPPORTED_TYPES.keys())
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type. Supported: {supported}"
+        )
+
+    file_stream = BytesIO(content)
+    session = session_manager.get_session(session_id)
+    ctx = session["ctx"]
+
+    # Process the file
+    result = FileProcessor.process_file(file_stream, file.filename)
+
+    if not result.success:
+        raise HTTPException(
+            status_code=422,
+            detail=result.error_message or "File processing failed"
+        )
+
+    # Store extracted content in context
+    ctx.add_file_data([{
+        "type": result.file_type,
+        "content": result.content[:10000],  # Limit stored content
+        "metadata": result.metadata,
+        "source": file.filename
+    }])
+
+    # Track analytics
+    request_id = usage_analytics.start_request(session_id, "file_upload")
+    usage_analytics.end_request(
+        request_id=request_id,
+        session_id=session_id,
+        event_type="file_upload",
+        pages_processed=result.metadata.get("pages", 0)
+    )
+
+    return PDFUploadResponse(
+        status="success",
+        message=f"{result.file_type.upper()} file processed. {result.metadata}",
+        pages_processed=result.metadata.get("pages", 1)
+    )
+
+
+# =============================================================================
+# CONVERSATION SEARCH ENDPOINTS
+# =============================================================================
+
+@app.post("/search")
+async def search_conversations(
+    query: str,
+    session_id: Optional[str] = None,
+    max_results: int = 20
+):
+    """Search through conversation history."""
+    if not query or len(query) < 2:
+        raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
+
+    results = conversation_search.search(
+        query=query,
+        session_id=session_id,
+        max_results=max_results
+    )
+
+    return {
+        "query": query,
+        "results": [
+            {
+                "session_id": r.session_id,
+                "message_index": r.message_index,
+                "role": r.role,
+                "matched_text": r.matched_text,
+                "relevance_score": r.relevance_score,
+                "context_before": r.context_before,
+                "context_after": r.context_after
+            }
+            for r in results
+        ],
+        "total": len(results)
+    }
+
+
+@app.post("/search/index-session")
+async def index_session_for_search(
+    session_id: str,
+    token: str = Depends(get_session_id_from_token)
+):
+    """Index a session for searching."""
+    if session_id != token:
+        raise HTTPException(status_code=403, detail="Session mismatch")
+
+    session = session_manager.get_session(session_id)
+    ctx = session["ctx"]
+
+    indexed = conversation_search.index_session(session_id, ctx.prompts)
+
+    return {"session_id": session_id, "messages_indexed": indexed}
+
+
+# =============================================================================
+# CACHE MANAGEMENT ENDPOINTS
+# =============================================================================
+
+@app.get("/cache/stats")
+async def get_cache_stats():
+    """Get response cache statistics."""
+    return response_cache.get_stats()
+
+
+@app.post("/cache/clear")
+async def clear_cache():
+    """Clear the response cache."""
+    count = response_cache.clear()
+    return {"status": "success", "entries_cleared": count}
+
+
+@app.post("/cache/cleanup")
+async def cleanup_expired_cache():
+    """Remove expired cache entries."""
+    removed = response_cache.cleanup_expired()
+    return {"status": "success", "entries_removed": removed}
+
