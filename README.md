@@ -5,6 +5,9 @@ An intent-based AI agent orchestrator built on PyBotchi with JWT-based authentic
 Author: Cavin Otieno
 Email: cavin.otieno012@gmail.com
 
+[![CI/CD](https://github.com/OumaCavin/pybotchi-state-routing-docs/actions/workflows/ci.yml/badge.svg)](https://github.com/OumaCavin/pybotchi-state-routing-docs/actions)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
 ---
 
 ## Project Overview
@@ -12,8 +15,29 @@ Email: cavin.otieno012@gmail.com
 This project implements an Agentic Orchestration Pattern where the LLM autonomously identifies user intent and routes tasks to specialized actions. The system supports:
 
 - **PDF Processing**: Upload and extract text from PDF documents
+- **Multi-Format Files**: Word, Excel, CSV, and plain text files
 - **Math Solving**: Solve mathematical problems with step-by-step explanations
 - **General Chat**: Conversational interactions grounded in uploaded documents
+- **Usage Analytics**: Track tokens, requests, and performance metrics
+- **Conversation Search**: Full-text search across conversation history
+- **Response Caching**: Reduce API calls with intelligent caching
+
+## Features
+
+| Feature | Description |
+|---------|-------------|
+| **LLM-Based Routing** | Semantic intent classification using Azure OpenAI |
+| **Multi-Format Support** | PDF, Word, Excel, CSV, plain text |
+| **WebSocket Streaming** | Real-time streaming responses |
+| **JWT Authentication** | Secure session isolation |
+| **Usage Analytics** | Track tokens, response times, errors |
+| **Conversation Export** | Export as Markdown, JSON, HTML |
+| **Full-Text Search** | Search across all conversations |
+| **Response Caching** | LRU cache with TTL |
+| **Rate Limiting** | Sliding window rate limiting |
+| **Structured Logging** | JSON logs for monitoring |
+
+---
 
 ## Architecture
 
@@ -38,42 +62,13 @@ class AgentSessionContext(Context):
     full_response: Optional[str] = None
 ```
 
-This provides:
-- Type safety for all context fields
-- IDE autocomplete support
-- Clear documentation of data structure
-- Proper handling of runtime-only types (WebSocket)
-
 #### 2. Intent-Based Routing
 
-The MainOrchestrator acts as an active router that evaluates incoming requests and dynamically dispatches them to appropriate child actions:
-
-```python
-async def child_selection(self, context: MyContext):
-    user_message = get_last_user_message(context)
-
-    if is_math_question(user_message):
-        return [self.MathSolver]
-    elif is_pdf_request(user_message):
-        return [self.PDFProcessor]
-
-    return [self.StreamingChat]
-```
+The MainOrchestrator uses LLM-based semantic routing to dynamically dispatch requests to appropriate child actions.
 
 #### 3. Automatic History Management
 
-User messages are automatically added to the conversation history by PyBotchi's framework. Actions should not manually call `context.add_message()` - the framework handles history injection.
-
-#### 4. Proper PrivateAttr Usage
-
-PrivateAttr is used for truly internal state that should not be serialized:
-
-```python
-class PDFProcessor(Action):
-    def __init__(self, file_stream: BytesIO = None, **data):
-        super().__init__(**data)
-        self._file_stream = file_stream  # Internal state via __init__
-```
+User messages are automatically added to the conversation history by PyBotchi's framework.
 
 ---
 
@@ -82,15 +77,23 @@ class PDFProcessor(Action):
 ```
 pybotchi-agent/
 ├── app/
-│   ├── __init__.py           # FastAPI application with endpoints
-│   ├── agent_orchestrator.py # Intent routing and action definitions
-│   ├── context.py            # Extended MyContext class
-│   ├── processor.py          # PDF extraction logic
-│   └── schemas.py            # Pydantic request/response models
-├── docs/                     # Documentation assets
-├── .env.example             # Environment configuration template
-├── requirements.txt          # Python dependencies
-├── pyproject.toml           # Project metadata
+│   ├── __init__.py              # FastAPI application with all endpoints
+│   ├── agent_orchestrator.py    # Intent routing and action definitions
+│   ├── context.py              # Extended Context class
+│   ├── schemas.py              # Pydantic request/response models
+│   ├── analytics.py           # Usage analytics module
+│   ├── cache.py               # Response caching module
+│   ├── export.py              # Conversation export module
+│   ├── file_processor.py      # Multi-format file processor
+│   ├── search.py              # Full-text search module
+│   └── logging_config.py      # Structured logging
+├── tests/                      # Unit tests
+├── .github/workflows/          # CI/CD pipelines
+├── docs/                      # Documentation
+├── .env.example               # Environment template
+├── Dockerfile                 # Docker configuration
+├── docker-compose.yml         # Docker Compose
+├── DEPLOYMENT.md             # Deployment guide
 └── README.md
 ```
 
@@ -98,115 +101,94 @@ pybotchi-agent/
 
 ## Prerequisites
 
-- Python 3.12 or higher
+- Python 3.11+ (3.12 recommended)
 - pip (Python package manager)
 - Azure OpenAI account (for LLM functionality)
+- Docker (optional, for containerized deployment)
 
 ---
 
-## Setup Instructions
+## Quick Start
 
-### 1. Clone the Repository
+### 1. Clone and Setup
 
 ```bash
 git clone https://github.com/OumaCavin/pybotchi-state-routing-docs.git
 cd pybotchi-state-routing-docs
-```
-
-### 2. Create Virtual Environment
-
-```bash
-# Create virtual environment
 python3 -m venv .venv
-
-# Activate virtual environment
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Or on Windows PowerShell
-.venv\Scripts\Activate.ps1
-```
-
-### 3. Install Dependencies
-
-```bash
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 4. Configure Environment
+### 2. Configure Environment
 
-Create a `.env` file in the project root with your credentials:
-
-```env
-# Azure OpenAI Configuration
-AZURE_OPENAI_API_KEY=your_azure_openai_api_key
-AZURE_OPENAI_API_BASE=https://your-resource.openai.azure.com/
-AZURE_OPENAI_DEPLOYMENT_NAME=your_deployment_name
-AZURE_OPENAI_API_VERSION=2024-01-01
-
-# JWT Configuration
-JWT_SECRET_KEY=your_secure_random_secret_key_minimum_32_characters
-```
-
-**How to get Azure OpenAI credentials:**
-1. Go to Azure Portal and create an Azure OpenAI resource
-2. Deploy a model (e.g., gpt-4 or gpt-35-turbo)
-3. Copy the endpoint, API key, and deployment name
-
-**Generating a JWT secret:**
 ```bash
-python -c "import secrets; print(secrets.token_hex(32))"
+cp .env.example .env
+# Edit .env with your Azure OpenAI credentials
 ```
 
-### 5. Run the Server
+Required variables:
+- `AZURE_OPENAI_API_KEY`
+- `AZURE_OPENAI_API_BASE`
+- `AZURE_OPENAI_DEPLOYMENT_NAME`
+- `AZURE_OPENAI_API_VERSION`
+- `JWT_SECRET_KEY`
+
+### 3. Run the Server
 
 ```bash
 uvicorn app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-The server will start at `http://localhost:8000`. You can access:
-- API Documentation: `http://localhost:8000/docs` (Swagger UI)
-- Alternative Documentation: `http://localhost:8000/redoc`
+Access the API at:
+- Swagger UI: http://localhost:8000/docs
+- ReDoc: http://localhost:8000/redoc
 
 ---
 
 ## API Endpoints
 
-| Endpoint | Method | Description | Auth Required |
-|----------|--------|-------------|---------------|
+### Core Endpoints
+
+| Endpoint | Method | Description | Auth |
+|----------|--------|-------------|------|
 | `/create-session` | POST | Create new session and get JWT | No |
-| `/chat` | POST | REST chat interaction | Bearer Token |
-| `/upload-pdf` | POST | Upload and process PDF | Bearer Token |
-| `/ws/chat` | WS | Real-time streaming chat | Query Token |
-| `/session/{id}/files` | GET | List uploaded files | Bearer Token |
+| `/chat` | POST | REST chat interaction | Bearer |
+| `/upload-pdf` | POST | Upload and process PDF | Bearer |
+| `/upload-file` | POST | Upload any supported file | Bearer |
+| `/ws/chat` | WS | Real-time streaming chat | Query |
 | `/health` | GET | Health check | No |
 
-### Authentication Flow
+### Analytics Endpoints
 
-1. Call `POST /create-session` to receive a JWT token
-2. Include the token in subsequent requests:
-   - REST: `Authorization: Bearer <token>`
-   - WebSocket: `?token=<token>`
-3. The session maintains conversation history and uploaded documents
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/analytics/global` | GET | Global usage statistics |
+| `/analytics/session/{id}` | GET | Session-specific stats |
+| `/analytics/metrics` | GET | Recent metrics |
 
----
+### Search & Export Endpoints
 
-## Supported Intents
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/search` | POST | Search conversations |
+| `/search/index-session` | POST | Index session for search |
+| `/session/{id}/export` | GET | Export conversation |
 
-### PDF Processing
+### Cache Management Endpoints
 
-Triggered by keywords: `pdf`, `upload`, `file`, `document`, `extract`, `page`
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/cache/stats` | GET | Cache statistics |
+| `/cache/clear` | POST | Clear all cache |
+| `/cache/cleanup` | POST | Remove expired entries |
 
-The system extracts text from uploaded PDFs and stores it in context for grounding responses.
+### Session Management Endpoints
 
-### Math Solving
-
-Triggered by keywords: `calculate`, `solve`, `math`, `equation`, arithmetic operators
-
-The system solves mathematical problems and provides step-by-step explanations.
-
-### General Chat
-
-Default handler for all other requests. Responses are grounded in any uploaded documents.
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/session/{id}` | DELETE | Delete a session |
+| `/session/{id}/files` | GET | List uploaded files |
 
 ---
 
@@ -222,19 +204,34 @@ TOKEN=$(curl -X POST http://localhost:8000/create-session | jq -r '.token')
 curl -X POST http://localhost:8000/chat \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"message": "What is 2 + 2?"}'
+  -d '{"message": "What is machine learning?"}'
 
 # Upload PDF
 curl -X POST http://localhost:8000/upload-pdf \
   -H "Authorization: Bearer $TOKEN" \
   -F "file=@document.pdf"
 
-# List uploaded files
-curl -X GET http://localhost:8000/session/$TOKEN/files \
+# Upload Word/Excel/CSV
+curl -X POST http://localhost:8000/upload-file \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@spreadsheet.xlsx"
+
+# Search conversations
+curl -X POST "http://localhost:8000/search?query=machine" \
   -H "Authorization: Bearer $TOKEN"
+
+# Export conversation
+curl -X GET "http://localhost:8000/session/$TOKEN/export?format=markdown" \
+  -H "Authorization: Bearer $TOKEN" -o conversation.md
+
+# Get analytics
+curl -X GET http://localhost:8000/analytics/global
+
+# Get cache stats
+curl -X GET http://localhost:8000/cache/stats
 ```
 
-### WebSocket Client
+### WebSocket Streaming
 
 ```python
 import websockets
@@ -244,30 +241,23 @@ import asyncio
 async def chat():
     uri = "ws://localhost:8000/ws/chat?token=YOUR_TOKEN"
     async with websockets.connect(uri) as ws:
-        # Send message
-        await ws.send(json.dumps({
-            "message": "Explain the key concepts in this document"
-        }))
-
-        # Receive response
+        await ws.send(json.dumps({"message": "Hello"}))
         async for msg in ws:
             data = json.loads(msg)
             if data["type"] == "token":
                 print(data["content"], end="", flush=True)
             elif data["type"] == "done":
-                print("\n[Response complete]")
                 break
             elif data["type"] == "progress":
-                print(f"\n[Progress: {data['progress']*100:.0f}%] {data['message']}")
+                print(f"\n[{data['progress']*100:.0f}%] {data['message']}")
 
 asyncio.run(chat())
 ```
 
-### Python Client Example
+### Python Client
 
 ```python
 import requests
-import json
 
 BASE_URL = "http://localhost:8000"
 
@@ -280,75 +270,47 @@ headers = {"Authorization": f"Bearer {token}"}
 response = requests.post(
     f"{BASE_URL}/chat",
     headers=headers,
-    json={"message": "What is machine learning?"}
+    json={"message": "What is Python?"}
 )
 print(response.json()["content"])
+
+# Upload file
+with open("document.pdf", "rb") as f:
+    files = {"file": f}
+    response = requests.post(
+        f"{BASE_URL}/upload-pdf",
+        headers=headers,
+        files=files
+    )
+print(response.json())
 ```
 
 ---
 
-## Lifecycle Hooks
+## Supported File Formats
 
-The system leverages PyBotchi's lifecycle hooks:
-
-- **pre**: Execute before child actions (used for PDF processing, math solving)
-- **child_selection**: Determine which actions to execute based on intent
-- **post**: Execute after child actions complete
-
----
-
-## Adding New Actions
-
-To add a new action to the orchestrator:
-
-1. Add a new nested class in `app/agent_orchestrator.py`:
-
-```python
-class MainOrchestrator(Action):
-
-    class ImageAnalyzer(Action):
-        """Use this tool when the user wants to analyze images."""
-
-        async def pre(self, context: MyContext) -> ActionReturn:
-            # Implementation here
-            return ActionReturn.GO
-
-    # Update child_selection to route to new action
-    async def child_selection(self, context: MyContext):
-        # Add routing logic for new action
-        pass
-```
-
-2. The API layer requires NO changes.
+| Format | Extension | Processing |
+|--------|-----------|------------|
+| PDF | .pdf | Text extraction |
+| Word | .docx | Paragraphs + tables |
+| Excel | .xlsx, .xls | All sheets |
+| CSV | .csv | Tabular data |
+| Text | .txt, .md, .json | Plain text |
 
 ---
 
-## Troubleshooting
+## Configuration Options
 
-### Common Issues
+### Environment Variables
 
-**1. "JWT_SECRET_KEY is not set"**
-- Ensure you have a `.env` file with the required environment variables
-
-**2. "Azure OpenAI connection failed"**
-- Verify your Azure OpenAI credentials are correct
-- Check that the deployment name matches exactly
-
-**3. Import errors**
-- Ensure the virtual environment is activated
-- Run `pip install -r requirements.txt` again
-
-**4. WebSocket connection refused**
-- Make sure the server is running
-- Check that no other process is using port 8000
-
-### Debug Mode
-
-Run with verbose output:
-
-```bash
-uvicorn app:app --host 0.0.0.0 --port 8000 --reload --log-level debug
-```
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `JWT_SECRET_KEY` | (required) | JWT signing key (min 32 chars) |
+| `SESSION_EXPIRY_HOURS` | 24 | Session expiration time |
+| `SESSION_CLEANUP_INTERVAL_SECONDS` | 3600 | Cleanup interval |
+| `RATE_LIMIT_WINDOW_SECONDS` | 60 | Rate limit window |
+| `RATE_LIMIT_MAX_REQUESTS` | 30 | Max requests per window |
+| `MAX_FILE_SIZE_MB` | 10 | Max upload size |
 
 ---
 
@@ -357,21 +319,49 @@ uvicorn app:app --host 0.0.0.0 --port 8000 --reload --log-level debug
 ### Running Tests
 
 ```bash
-# Install dev dependencies
-pip install pytest pytest-asyncio
+# Install test dependencies
+pip install pytest pytest-asyncio pytest-cov
 
-# Run tests
-pytest
+# Run all tests
+pytest tests/ -v
+
+# Run with coverage
+pytest tests/ -v --cov=app --cov-report=html
 ```
 
-### Code Style
+### Code Quality
 
 ```bash
 # Format code
 pip install black ruff
-black app/
-ruff check app/
+black app/ tests/
+ruff check app/ tests/ --fix
 ```
+
+### Docker Deployment
+
+```bash
+# Build image
+docker build -t pybotchi-agent .
+
+# Run container
+docker run -d -p 8000:8000 --env-file .env pybotchi-agent
+
+# Or use Docker Compose
+docker-compose up -d
+```
+
+---
+
+## Deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for detailed deployment instructions covering:
+
+- Local development
+- Docker and Docker Compose
+- Cloud platforms (AWS, GCP, Azure, Heroku, Railway, Render)
+- Production checklist
+- Monitoring and troubleshooting
 
 ---
 
