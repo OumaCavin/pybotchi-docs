@@ -1,12 +1,17 @@
 # PyBotchi Intent-Based Agent
 
-An intent-based AI agent orchestrator built on PyBotchi with JWT-based authentication for secure session isolation and autonomous tool-calling capabilities.
-
-Author: Cavin Otieno
-Email: cavin.otieno012@gmail.com
-
 [![CI/CD](https://github.com/OumaCavin/pybotchi-state-routing-docs/actions/workflows/ci.yml/badge.svg)](https://github.com/OumaCavin/pybotchi-state-routing-docs/actions)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.12+-3776ab?logo=python&logoColor=ffd43b)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.109-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
+[![Azure OpenAI](https://img.shields.io/badge/Azure%20OpenAI-GPT--4-0078d4?logo=microsoft-azure)](https://azure.microsoft.com/en-us/products/cognitive-services/openai-service/)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ed?logo=docker)](https://www.docker.com/)
+[![Redis](https://img.shields.io/badge/Redis-Ready-dc382c?logo=redis&logoColor=ffffff)](https://redis.io/)
+
+An intent-based AI agent orchestrator built on PyBotchi with JWT-based authentication for secure session isolation and autonomous tool-calling capabilities.
+
+**Author:** Cavin Otieno
+**Email:** cavin.otieno012@gmail.com
 
 ---
 
