@@ -37,8 +37,56 @@ load_dotenv()
 # Application initialization
 app = FastAPI(
     title="PyBotchi Agent API",
-    description="Intent-based AI agent with document processing capabilities",
-    version="1.0.0"
+    description="""
+PyBotchi is an intent-based AI agent orchestrator with document processing capabilities.
+
+## Features
+
+- **LLM-Based Routing**: Semantic intent classification using Azure OpenAI
+- **Multi-Format Support**: PDF, Word, Excel, CSV, plain text files
+- **WebSocket Streaming**: Real-time streaming responses
+- **JWT Authentication**: Secure session isolation
+- **Usage Analytics**: Track tokens, response times, errors
+- **Conversation Export**: Export as Markdown, JSON, HTML
+- **Full-Text Search**: Search across all conversations
+- **Response Caching**: LRU cache with TTL
+- **Rate Limiting**: Sliding window rate limiting
+- **Webhook Events**: Real-time event notifications
+
+## Authentication
+
+Most endpoints require JWT authentication. Create a session first:
+
+```bash
+# Create session
+curl -X POST http://localhost:8000/session
+
+# Use the returned token
+curl -H "Authorization: Bearer YOUR_TOKEN" http://localhost:8000/analytics/global
+```
+
+## Rate Limits
+
+Default rate limits:
+- **General**: 30 requests/minute
+- **Authentication**: 10 requests/minute
+- **File Upload**: 20 requests/5 minutes
+
+Upgrade to higher tiers for increased limits.
+    """,
+    version="1.0.0",
+    contact={
+        "name": "Cavin Otieno",
+        "email": "cavin.otieno012@gmail.com",
+        "url": "https://github.com/OumaCavin"
+    },
+    license_info={
+        "name": "Apache 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0"
+    },
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json"
 )
 
 
