@@ -7,6 +7,8 @@
 [![Azure OpenAI](https://img.shields.io/badge/Azure%20OpenAI-GPT--4-0078d4?logo=microsoft-azure)](https://azure.microsoft.com/en-us/products/cognitive-services/openai-service/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ed?logo=docker)](https://www.docker.com/)
 [![Redis](https://img.shields.io/badge/Redis-Ready-dc382c?logo=redis&logoColor=ffffff)](https://redis.io/)
+[![CLI](https://img.shields.io/badge/CLI-Ready-e34f26?logo=gnu-bash)](cli/pybotchi_cli.py)
+[![SDK](https://img.shields.io/badge/SDK-PyPI-4B8BBE?logo=pypi)](https://pypi.org/project/pybotchi-client/)
 
 An intent-based AI agent orchestrator built on PyBotchi with JWT-based authentication for secure session isolation and autonomous tool-calling capabilities.
 
