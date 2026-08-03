@@ -1,6 +1,6 @@
 # PyBotchi Client SDK
 
-Python client library for the PyBotchi API.
+Python client library for the PyBotchi API - AI Agent Orchestration Framework.
 
 ## Installation
 
@@ -46,6 +46,11 @@ with PyBotchiClient("http://localhost:8000") as client:
 # Automatically logs out on exit
 ```
 
+## Documentation
+
+- [SDK Guide](SDK_GUIDE.md) - Complete SDK documentation with advanced usage
+- [CLI Guide](CLI_GUIDE.md) - Command-line interface guide
+
 ## CLI Tool
 
 ```bash
@@ -85,8 +90,10 @@ Main client class.
 - `export(format)` - Export conversation
 - `health_check()` - Check API health
 
-See full documentation at: https://github.com/OumaCavin/pybotchi-state-routing-docs
-
 ## License
 
 Apache 2.0
+
+## Author
+
+Cavin Otieno - cavin.otieno012@gmail.com

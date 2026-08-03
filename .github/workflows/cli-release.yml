@@ -1,0 +1,79 @@
+# CLI Release Workflow
+# Author: Cavin Otieno
+
+name: CLI Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release'
+        required: true
+        type: string
+
+jobs:
+  # ===========================================================================
+  # Build CLI Package
+  # ===========================================================================
+  build:
+    name: Build CLI Package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install build pyinstaller
+
+      - name: Build standalone executable
+        run: |
+          pyinstaller --onefile --name pybotchi-cli \
+            --add-data "cli:cli" \
+            cli/pybotchi_cli.py
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pybotchi-cli
+          path: dist/pybotchi-cli
+
+  # ===========================================================================
+  # Create Release with Executables
+  # ===========================================================================
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    needs: [build]
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pybotchi-cli
+          path: dist/
+
+      - name: Make executable
+        run: chmod +x dist/pybotchi-cli
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: cli-v${{ github.event.inputs.version }}
+          release_name: PyBotchi CLI v${{ github.event.inputs.version }}
+          generate_release_notes: true
+          files: |
+            dist/pybotchi-cli
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
